@@ -201,6 +201,30 @@ def parse_color(color_input):
     except ValueError:
         return None
 
+# Matches a leading URL scheme like "http://" or "ftp://"
+URL_SCHEME_RE = re.compile(r'^([a-zA-Z][a-zA-Z0-9+.\-]*)://')
+
+def normalize_url(url_input):
+    """Normalize a comic URL for storage.
+
+    Accepts both http:// and https:// (some old webcomic servers are http-only,
+    so the scheme is preserved as given). A bare URL with no scheme gets
+    https:// prepended. Any other scheme (ftp, file, etc.) returns None.
+    feedparser treats a schemeless string as a local file path, which silently
+    breaks RSS fetching, so this guard exists to prevent that class of typo.
+    """
+    url = (url_input or '').strip()
+    if not url:
+        return None
+
+    match = URL_SCHEME_RE.match(url)
+    if match:
+        if match.group(1).lower() in ('http', 'https'):
+            return url
+        return None  # unsupported scheme
+
+    return 'https://' + url
+
 def format_status_code(code):
     """Return 'NNN Phrase' for known HTTP codes, 'NNN' for unknown, 'ERR' for None."""
     if code is None:
@@ -594,7 +618,18 @@ async def addcomic_command(
     if comic_type not in ['html', 'rss']:
         await interaction.response.send_message("Type must be 'html' or 'rss'.", ephemeral=True)
         return
-    
+
+    # Normalize and validate URL (accepts http:// and https://; bare URLs become https://)
+    normalized_url = normalize_url(url)
+    if not normalized_url:
+        await interaction.response.send_message(
+            "Invalid URL. Use an http:// or https:// address "
+            "(a bare URL like `example.com/feed` will be saved as `https://example.com/feed`).",
+            ephemeral=True
+        )
+        return
+    url = normalized_url
+
     # Parse and validate color
     parsed_color = parse_color(color)
     if not parsed_color:
